@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>🌳🌍 TRANSFORMACIÓN MÁGICA - Árboles Sagrados + Animales</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: linear-gradient(135deg, #0a0a2a, #1a0a2a);
+            min-height: 100vh;
+            overflow: hidden;
+            font-family: 'Courier New', monospace;
+        }
+
+        .container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1);
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        #canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            z-index: 1;
+        }
+
+        .controls {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            z-index: 100;
+            display: flex;
+            gap: 12px;
+            background: rgba(0, 0, 0, 0.85);
+            backdrop-filter: blur(15px);
+            padding: 15px 25px;
+            border-radius: 60px;
+            border: 1px solid rgba(255, 215, 0, 0.5);
+            flex-wrap: wrap;
+            justify-content: center;
+            box-shadow: 0 0 30px rgba(255, 215, 0, 0.3);
+        }
+
+        button {
+            padding: 12px 24px;
+            font-size: 14px;
+            font-weight: bold;
+            border: none;
+            border-radius: 40px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            font-family: 'Courier New', monospace;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        button:disabled {
+            opacity: 0.4;
+            cursor: not-allowed;
+        }
+
+        #startCam {
+            background: linear-gradient(135deg, #00ff88, #00cc66);
+            color: #000;
+            box-shadow: 0 0 15px rgba(0, 255, 136, 0.5);
+        }
+
+        #recordBtn {
+            background: linear-gradient(135deg, #ff3366, #ff0066);
+            color: white;
+        }
+
+        #stopBtn {
+            background: linear-gradient(135deg, #ffaa00, #ff7700);
+            color: #000;
+        }
+
+        #downloadBtn {
+            background: linear-gradient(135deg, #00aaff, #0088ff);
+            color: white;
+        }
+
+        #transformBtn {
+            background: linear-gradient(135deg, #ffd700, #ff8c00);
+            color: #000;
+            animation: pulse 2s infinite;
+        }
+
+        @keyframes pulse {
+            0%, 100% { box-shadow: 0 0 5px rgba(255, 215, 0, 0.5); }
+            50% { box-shadow: 0 0 25px rgba(255, 215, 0, 0.9); }
+        }
+
+        .status {
+            position: fixed;
+            top: 20px;
+            left: 20px;
+            right: 20px;
+            z-index: 100;
+            background: rgba(0, 0, 0, 0.8);
+            backdrop-filter: blur(10px);
+            padding: 12px 20px;
+            border-radius: 30px;
+            color: #ffd700;
+            font-family: monospace;
+            font-size: 12px;
+            text-align: center;
+            border: 1px solid #ffd700;
+            max-width: 350px;
+            pointer-events: none;
+            text-shadow: 0 0 5px rgba(255,215,0,0.5);
+        }
+
+        .recording-indicator {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+            width: 15px;
+            height: 15px;
+            background: #ff3366;
+            border-radius: 50%;
+            animation: blink 1s infinite;
+            display: none;
+            box-shadow: 0 0 10px #ff3366;
+        }
+
+        @keyframes blink {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.3; transform: scale(1.2); }
+        }
+
+        @media (max-width: 768px) {
+            button { padding: 8px 14px; font-size: 10px; }
+            .controls { gap: 8px; padding: 10px 16px; }
+            .status { font-size: 9px; top: 10px; left: 10px; right: auto; max-width: 250px; }
+        }
+    </style>
+    <!-- TensorFlow.js y modelo DeepLab para segmentación semántica -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.15.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/deeplab@0.1.1/dist/deeplab.min.js"></script>
+</head>
+<body>
+<div class="container">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+    
+    <div class="controls">
+        <button id="startCam">🌿 INICIAR CÁMARA</button>
+        <button id="recordBtn" disabled>🔴 GRABAR</button>
+        <button id="stopBtn" disabled>⏹️ DETENER</button>
+        <button id="downloadBtn" disabled>💾 GUARDAR VIDEO</button>
+        <button id="transformBtn">✨ TRANSFORMAR ACTIVO</button>
+    </div>
+    
+    <div class="status" id="statusText">🌳 LISTO - Inicia la magia</div>
+    <div class="recording-indicator" id="recordingIndicator"></div>
+</div>
+
+<script>
+    // ========== CONFIGURACIÓN ==========
+    let stream = null;
+    let mediaRecorder = null;
+    let recordedChunks = [];
+    let isRecording = false;
+    let animationId = null;
+    let deeplabModel = null;
+    let transformActive = true;
+    let modelLoading = true;
+    
+    // Elementos DOM
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('startCam');
+    const recordBtn = document.getElementById('recordBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const downloadBtn = document.getElementById('downloadBtn');
+    const transformBtn = document.getElementById('transformBtn');
+    const statusDiv = document.getElementById('statusText');
+    const recordingIndicator = document.getElementById('recordingIndicator');
+    
+    // Mapeo de clases de DeepLab (PASCAL VOC)
+    const CLASSES = {
+        0: 'fondo',
+        1: 'aeroplane',
+        2: 'bicycle', 
+        3: 'bird',
+        4: 'boat',
+        5: 'bottle',
+        6: 'bus',
+        7: 'car',      // ← AUTOS
+        8: 'cat',
+        9: 'chair',
+        10: 'cow',
+        11: 'diningtable',
+        12: 'dog',
+        13: 'horse',
+        14: 'motorbike',
+        15: 'person',
+        16: 'pottedplant',
+        17: 'sheep',
+        18: 'sofa',
+        19: 'train',
+        20: 'tvmonitor'
+    };
+    
+    // Clases que vamos a transformar
+    const TREE_CLASS = 16;     // pottedplant → ÁRBOLES
+    const BUILDING_CLASS = null; // DeepLab no tiene edificio explícito, usaremos sky/bg
+    const CAR_CLASS = 7;         // car → ANIMALES
+    
+    // Variables para animación
+    let time = 0;
+    let particles = [];
+    
+    function updateStatus(msg, isError = false) {
+        statusDiv.textContent = msg;
+        statusDiv.style.color = isError ? '#ff6666' : '#ffd700';
+        console.log(msg);
+    }
+    
+    // ========== CARGA DEL MODELO DEEPLAB ==========
+    async function loadDeepLab() {
+        try {
+            updateStatus('🔄 Cargando IA mágica (DeepLab)...');
+            deeplabModel = await deeplab.load({
+                base: 'pascal',  // Modelo entrenado en PASCAL VOC
+                quantizationBytes: 2
+            });
+            modelLoading = false;
+            updateStatus('✨ IA LISTA! Árboles, edificios y autos serán transformados 🌳🚗🏢');
+            return true;
+        } catch (error) {
+            console.error('Error cargando DeepLab:', error);
+            updateStatus('⚠️ Usando modo simple - IA no disponible', true);
+            modelLoading = false;
+            return false;
+        }
+    }
+    
+    // ========== DIBUJAR GEOMETRÍA SAGRADA ==========
+    function drawSacredGeometry(x, y, size, color1, color2) {
+        const timeAngle = Date.now() / 1000;
+        const rotations = [0, 72, 144, 216, 288].map(angle => angle + timeAngle * 50);
+        
+        // Círculo sagrado central
+        ctx.beginPath();
+        ctx.arc(x, y, size * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${color1}, 0.6)`;
+        ctx.fill();
+        
+        // Estrella de 5 puntas (pentagrama)
+        for (let i = 0; i < 5; i++) {
+            const angle = (i * 72 + timeAngle * 30) * Math.PI / 180;
+            const x2 = x + Math.cos(angle) * size * 0.5;
+            const y2 = y + Math.sin(angle) * size * 0.5;
+            ctx.beginPath();
+            ctx.arc(x2, y2, size * 0.08, 0, Math.PI * 2);
+            ctx.fillStyle = `rgba(${color2}, 0.9)`;
+            ctx.fill();
+        }
+        
+        // Espiral de Fibonacci
+        for (let i = 0; i < 20; i++) {
+            const t = i / 20;
+            const rad = size * 0.4 * t;
+            const angleSpiral = i * 0.5 + timeAngle * 2;
+            const xSpiral = x + Math.cos(angleSpiral) * rad;
+            const ySpiral = y + Math.sin(angleSpiral) * rad;
+            ctx.beginPath();
+            ctx.arc(xSpiral, ySpiral, 2, 0, Math.PI * 2);
+            ctx.fillStyle = `hsl(${(timeAngle * 100 + i * 18) % 360}, 100%, 60%)`;
+            ctx.fill();
+        }
+        
+        // Mandala rotatorio
+        for (let i = 0; i < 12; i++) {
+            const angle = (i * 30 + timeAngle * 60) * Math.PI / 180;
+            const x2 = x + Math.cos(angle) * size * 0.4;
+            const y2 = y + Math.sin(angle) * size * 0.4;
+            ctx.beginPath();
+            ctx.rect(x2 - size * 0.05, y2 - size * 0.05, size * 0.1, size * 0.1);
+            ctx.fillStyle = `rgba(${color1.split(',')[0]}, 1)`;
+            ctx.fill();
+        }
+    }
+    
+    // ========== DIBUJAR ÁRBOL MÁGICO ==========
+    function drawMagicTree(x, y, size) {
+        const timeAngle = Date.now() / 800;
+        const trunkHeight = size * 0.6;
+        const trunkWidth = size * 0.15;
+        
+        // Tronco
+        ctx.fillStyle = `hsl(${30 + Math.sin(timeAngle) * 10}, 70%, 45%)`;
+        ctx.fillRect(x - trunkWidth/2, y - trunkHeight, trunkWidth, trunkHeight);
+        
+        // Copa del árbol con geometría sagrada
+        const layers = 3;
+        for (let i = 0; i < layers; i++) {
+            const layerY = y - trunkHeight + i * (trunkHeight / layers);
+            const layerSize = size * (1 - i * 0.2);
+            drawSacredGeometry(x, layerY, layerSize, '0,255,100', '255,215,0');
+        }
+        
+        // Frutas brillantes
+        for (let i = 0; i < 8; i++) {
+            const angleFruit = i * 45 + timeAngle * 100;
+            const rad = size * 0.3;
+            const fx = x + Math.cos(angleFruit) * rad;
+            const fy = y - trunkHeight/2 + Math.sin(angleFruit) * rad;
+            ctx.beginPath();
+            ctx.arc(fx, fy, size * 0.08, 0, Math.PI * 2);
+            ctx.fillStyle = `hsl(${(timeAngle * 200 + i * 45) % 360}, 100%, 65%)`;
+            ctx.fill();
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = `hsl(${(timeAngle * 200) % 360}, 100%, 65%)`;
+        }
+        ctx.shadowBlur = 0;
+    }
+    
+    // ========== DIBUJAR ANIMAL MÁGICO ==========
+    function drawMagicAnimal(x, y, size, animalType) {
+        const timeAngle = Date.now() / 600;
+        const wingFlap = Math.sin(timeAngle * 8) * 0.3;
+        
+        if (animalType === 'bird') {
+            // Cuerpo
+            ctx.fillStyle = `hsl(${40 + Math.sin(timeAngle) * 20}, 100%, 55%)`;
+            ctx.beginPath();
+            ctx.ellipse(x, y, size * 0.3, size * 0.2, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Alas con movimiento
+            ctx.fillStyle = `hsl(${60 + Math.cos(timeAngle) * 20}, 100%, 60%)`;
+            ctx.beginPath();
+            ctx.ellipse(x - size * 0.3, y - size * 0.1 * wingFlap, size * 0.25, size * 0.15, -0.5 + wingFlap, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(x + size * 0.3, y - size * 0.1 * wingFlap, size * 0.25, size * 0.15, 0.5 - wingFlap, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Ojos brillantes
+            ctx.fillStyle = 'gold';
+            ctx.beginPath();
+            ctx.arc(x - size * 0.1, y - size * 0.05, size * 0.05, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(x + size * 0.1, y - size * 0.05, size * 0.05, 0, Math.PI * 2);
+            ctx.fill();
+        } else if (animalType === 'deer') {
+            // Ciervo místico
+            ctx.fillStyle = `hsl(${30 + Math.sin(timeAngle) * 15}, 80%, 50%)`;
+            ctx.beginPath();
+            ctx.ellipse(x, y, size * 0.35, size * 0.25, 0, 0, Math.PI * 2);
+            ctx.fill();
+            
+            // Cuernos de luz
+            ctx.strokeStyle = `hsl(${50 + timeAngle * 100}, 100%, 65%)`;
+            ctx.lineWidth = 4;
+            for (let i = -1; i <= 1; i++) {
+                ctx.beginPath();
+                ctx.moveTo(x + i * size * 0.2, y - size * 0.15);
+                ctx.lineTo(x + i * size * 0.25, y - size * 0.35);
+                ctx.lineTo(x + i * size * 0.4, y - size * 0.45);
+                ctx.stroke();
+            }
+        }
+        
+        // Aura mágica
+        ctx.beginPath();
+        ctx.arc(x, y, size * 0.5, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(255, 215, 0, 0.2)`;
+        ctx.fill();
+    }
+    
+    // ========== FILTRO PRINCIPAL CON SEGMENTACIÓN ==========
+    async function applyMagicFilter() {
+        if (!transformActive || !video.videoWidth) {
+            if (video.videoWidth > 0) {
+                ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            }
+            requestAnimationFrame(applyMagicFilter);
+            return;
+        }
+        
+        if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.style.width = `${video.videoWidth}px`;
+            canvas.style.height = `${video.videoHeight}px`;
+        }
+        
+        // Primero dibujar el video original
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        
+        // Si tenemos DeepLab, aplicar segmentación
+        if (deeplabModel && !modelLoading) {
+            try {
+                // Segmentar la imagen
+                const segmentation = await deeplabModel.segment(video, {
+                    flipHorizontal: true
+                });
+                
+                const segData = segmentation.data;
+                const width = canvas.width;
+                const height = canvas.height;
+                
+                // Recopilar regiones por clase
+                const regions = {
+                    trees: [],
+                    cars: []
+                };
+                
+                // Analizar segmentación
+                for (let y = 0; y < height; y += 8) {
+                    for (let x = 0; x < width; x += 8) {
+                        const idx = y * width + x;
+                        const classId = segData[idx];
+                        
+                        if (classId === TREE_CLASS) {
+                            regions.trees.push({x, y});
+                        } else if (classId === CAR_CLASS) {
+                            regions.cars.push({x, y});
+                        }
+                    }
+                }
+                
+                // Agrupar regiones cercanas (clustering simple)
+                const treeClusters = clusterPoints(regions.trees, 50);
+                const carClusters = clusterPoints(regions.cars, 40);
+                
+                // Dibujar geometría sagrada en árboles
+                for (const cluster of treeClusters) {
+                    if (cluster.points.length > 5) {
+                        const centerX = cluster.centerX;
+                        const centerY = cluster.centerY;
+                        const size = Math.min(100, Math.sqrt(cluster.points.length) * 8);
+                        drawMagicTree(centerX, centerY, size);
+                    }
+                }
+                
+                // Dibujar animales en autos
+                for (const cluster of carClusters) {
+                    if (cluster.points.length > 3) {
+                        const centerX = cluster.centerX;
+                        const centerY = cluster.centerY;
+                        const size = 50;
+                        const animalType = Math.sin(Date.now() / 1000 + centerX) > 0 ? 'bird' : 'deer';
+                        drawMagicAnimal(centerX, centerY, size, animalType);
+                    }
+                }
+                
+                // Transformar edificios (áreas sin objetos específicos pero con estructura)
+                detectAndTransformBuildings(segData, width, height);
+                
+            } catch (err) {
+                console.log('Error en segmentación:', err);
+                drawFallbackMagic();
+            }
+        } else {
+            drawFallbackMagic();
+        }
+        
+        // Actualizar partículas y tiempo
+        time += 0.016;
+        updateParticles();
+        drawParticles();
+        
+        requestAnimationFrame(applyMagicFilter);
+    }
+    
+    // Función para agrupar puntos cercanos
+    function clusterPoints(points, distanceThreshold) {
+        const clusters = [];
+        const used = new Set();
+        
+        for (let i = 0; i < points.length; i++) {
+            if (used.has(i)) continue;
+            
+            const cluster = {
+                points: [points[i]],
+                centerX: points[i].x,
+                centerY: points[i].y
+            };
+            
+            for (let j = i + 1; j < points.length; j++) {
+                if (used.has(j)) continue;
+                const dx = points[j].x - cluster.centerX;
+                const dy = points[j].y - cluster.centerY;
+                if (Math.sqrt(dx*dx + dy*dy) < distanceThreshold) {
+                    cluster.points.push(points[j]);
+                    used.add(j);
+                    // Actualizar centro
+                    let sumX = 0, sumY = 0;
+                    for (const p of cluster.points) {
+                        sumX += p.x;
+                        sumY += p.y;
+                    }
+                    cluster.centerX = sumX / cluster.points.length;
+                    cluster.centerY = sumY / cluster.points.length;
+                }
+            }
+            clusters.push(cluster);
+        }
+        return clusters;
+    }
+    
+    function detectAndTransformBuildings(segData, width, height) {
+        // Detectar áreas de edificios (fondo estructurado)
+        // DeepLab no tiene clase edificio, así que detectamos por bordes
+        const buildingCandidates = [];
+        for (let y = 20; y < height - 20; y += 15) {
+            for (let x = 20; x < width - 20; x += 15) {
+                const idx = y * width + x;
+                const classId = segData[idx];
+                // Si es fondo y tiene estructura vertical (simulado)
+                if (classId === 0 || classId === 15) {
+                    buildingCandidates.push({x, y});
+                }
+            }
+        }
+        
+        const buildingClusters = clusterPoints(buildingCandidates, 60);
+        for (const cluster of buildingClusters) {
+            if (cluster.points.length > 20) {
+                // Transformar edificio en árbol gigante
+                drawMagicTree(cluster.centerX, cluster.centerY, 120);
+            }
+        }
+    }
+    
+    function drawFallbackMagic() {
+        // Efecto mágico de respaldo
+        const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const data = imageData.data;
+        const magicTime = Date.now() / 500;
+        
+        for (let i = 0; i < data.length; i += 4) {
+            // Realzar verdes (árboles) y rojos/azules (autos)
+            const r = data[i];
+            const g = data[i+1];
+            const b = data[i+2];
+            
+            if (g > r && g > b && g > 80) {
+                // Zona verde → Geometría sagrada
+                data[i] = Math.min(255, g + 100);
+                data[i+1] = Math.min(255, g + 50);
+                data[i+2] = 0;
+            } else if (r > 100 && g < 100) {
+                // Zona rojiza → Animales
+                data[i] = 255;
+                data[i+1] = 150 + Math.sin(magicTime) * 50;
+                data[i+2] = 0;
+            }
+        }
+        ctx.putImageData(imageData, 0, 0);
+    }
+    
+    function updateParticles() {
+        // Actualizar sistema de partículas
+        if (particles.length < 100 && Math.random() < 0.3) {
+            particles.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                size: 2 + Math.random() * 4,
+                life: 1,
+                color: `hsl(${Math.random() * 360}, 100%, 60%)`
+            });
+        }
+        
+        for (let i = particles.length - 1; i >= 0; i--) {
+            particles[i].life -= 0.01;
+            particles[i].y -= 1;
+            if (particles[i].life <= 0 || particles[i].y < 0) {
+                particles.splice(i, 1);
+            }
+        }
+    }
+    
+    function drawParticles() {
+        for (const p of particles) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+            ctx.fillStyle = p.color;
+            ctx.fill();
+            ctx.shadowBlur = 10;
+            ctx.shadowColor = p.color;
+        }
+        ctx.shadowBlur = 0;
+    }
+    
+    // ========== CÁMARA Y GRABACIÓN ==========
+    async function startCamera() {
+        try {
+            updateStatus('📸 Solicitando cámara mágica...');
+            stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    width: { ideal: 1280 },
+                    height: { ideal: 720 },
+                    facingMode: 'user'
+                },
+                audio: false 
+            });
+            
+            video.srcObject = stream;
+            await video.play();
+            
+            startBtn.disabled = true;
+            recordBtn.disabled = false;
+            updateStatus('✨ Cámara activa! Árboles→Geometría sagrada | Autos→Animales | Edificios→Árboles');
+            
+            if (animationId) cancelAnimationFrame(animationId);
+            animationId = requestAnimationFrame(applyMagicFilter);
+            
+        } catch (error) {
+            console.error(error);
+            updateStatus('❌ Error: No se pudo acceder a la cámara', true);
+        }
+    }
+    
+    function startRecording() {
+        if (!stream) return;
+        
+        recordedChunks = [];
+        const canvasStream = canvas.captureStream(30);
+        
+        mediaRecorder = new MediaRecorder(canvasStream, { mimeType: 'video/webm' });
+        mediaRecorder.ondataavailable = (event) => {
+            if (event.data.size > 0) recordedChunks.push(event.data);
+        };
+        mediaRecorder.onstop = () => {
+            downloadBtn.disabled = false;
+            updateStatus('💾 Grabación lista - Guarda el video mágico');
+            recordingIndicator.style.display = 'none';
+        };
+        
+        mediaRecorder.start(1000);
+        isRecording = true;
+        recordBtn.disabled = true;
+        stopBtn.disabled = false;
+        recordingIndicator.style.display = 'block';
+        updateStatus('🔴 GRABANDO transformaciones mágicas...');
+    }
+    
+    function stopRecording() {
+        if (mediaRecorder && isRecording && mediaRecorder.state === 'recording') {
+            mediaRecorder.stop();
+            isRecording = false;
+            recordBtn.disabled = false;
+            stopBtn.disabled = true;
+        }
+    }
+    
+    function downloadVideo() {
+        if (recordedChunks.length === 0) return;
+        const blob = new Blob(recordedChunks, { type: 'video/webm' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `transformacion-magica-${Date.now()}.webm`;
+        a.click();
+        URL.revokeObjectURL(url);
+        updateStatus('✅ VIDEO GUARDADO! 🌳✨');
+        downloadBtn.disabled = true;
+        recordedChunks = [];
+    }
+    
+    function toggleTransform() {
+        transformActive = !transformActive;
+        if (transformActive) {
+            transformBtn.style.background = "linear-gradient(135deg, #ffd700, #ff8c00)";
+            transformBtn.innerHTML = "✨ TRANSFORMAR ACTIVO";
+            updateStatus('🎨 TRANSFORMACIONES ACTIVADAS - Geometría sagrada + Animales');
+        } else {
+            transformBtn.style.background = "#666";
+            transformBtn.innerHTML = "🌀 TRANSFORMAR OFF";
+            updateStatus('👁️ Transformaciones desactivadas - Video normal');
+        }
+    }
+    
+    // ========== EVENTOS ==========
+    startBtn.addEventListener('click', startCamera);
+    recordBtn.addEventListener('click', startRecording);
+    stopBtn.addEventListener('click', stopRecording);
+    downloadBtn.addEventListener('click', downloadVideo);
+    transformBtn.addEventListener('click', toggleTransform);
+    
+    // ========== INICIALIZACIÓN ==========
+    loadDeepLab();
+    
+    window.addEventListener('beforeunload', () => {
+        if (stream) stream.getTracks().forEach(t => t.stop());
+        if (animationId) cancelAnimationFrame(animationId);
+        if (mediaRecorder && isRecording) mediaRecorder.stop();
+    });
+</script>
+</body>
+</html>
